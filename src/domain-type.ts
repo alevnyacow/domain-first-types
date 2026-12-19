@@ -4,7 +4,9 @@ import {
     type DataFields,
     type DeepReadonly,
     type HasFields,
-    parseSync
+    type Metadata,
+    parseSync,
+    type RecursiveSnapshot
 } from './utils';
 
 const modelSymbol: unique symbol = Symbol('model');
@@ -14,8 +16,158 @@ const modelSymbol: unique symbol = Symbol('model');
  */
 const constructorToken: unique symbol = Symbol('constructor');
 
+type UntypedChanges = Readonly<Record<string, { readonly oldValue: unknown }>>;
+
+type UntypedMetadata = {
+    readonly changes: {
+        readonly sinceLastUpdate: UntypedChanges;
+        readonly sinceCreation: UntypedChanges;
+    };
+};
+
+const emptyMetadata: UntypedMetadata = Object.freeze({
+    changes: Object.freeze({
+        sinceLastUpdate: Object.freeze({}),
+        sinceCreation: Object.freeze({})
+    })
+});
+
+/**
+ * Metadata of instances created by updates. Instances from `Class.of`
+ * are absent and read `emptyMetadata`. A `WeakMap` adds no own keys.
+ */
+const metadataByInstance = new WeakMap<object, UntypedMetadata>();
+
+/**
+ * Fields of a parsed output: those of a non-array object, otherwise none.
+ */
+const fieldsOf = (output: unknown): Record<string, unknown> | undefined =>
+    output && typeof output === 'object' && !Array.isArray(output)
+        ? (output as Record<string, unknown>)
+        : undefined;
+
+/**
+ * Metadata of `next`, created from `previous` by an update that
+ * touched `touchedKeys`, or every field of both models when omitted.
+ */
+const metadataAfterUpdate = (
+    previous: object,
+    previousOutput: unknown,
+    nextOutput: unknown,
+    touchedKeys: readonly string[] | undefined
+): UntypedMetadata => {
+    const previousFields = fieldsOf(previousOutput);
+    const nextFields = fieldsOf(nextOutput);
+
+    if (!nextFields) {
+        return emptyMetadata;
+    }
+
+    const keys = new Set(
+        touchedKeys ?? [
+            ...Object.keys(previousFields ?? {}),
+            ...Object.keys(nextFields)
+        ]
+    );
+
+    const sinceLastUpdate: Record<string, { readonly oldValue: unknown }> = {};
+    for (const key of keys) {
+        sinceLastUpdate[key] = Object.freeze({
+            oldValue: unwrapSnapshots(previousFields?.[key], new Map())
+        });
+    }
+
+    const previousSinceCreation = (
+        metadataByInstance.get(previous) ?? emptyMetadata
+    ).changes.sinceCreation;
+
+    return Object.freeze({
+        changes: Object.freeze({
+            sinceLastUpdate: Object.freeze(sinceLastUpdate),
+            sinceCreation: Object.freeze({
+                ...sinceLastUpdate,
+                ...previousSinceCreation
+            })
+        })
+    });
+};
+
+const isDomainInstance = (
+    target: unknown
+): target is { readonly snapshot: unknown } =>
+    !!target && typeof target === 'object' && modelSymbol in target;
+
+const isPlainObject = (target: object): boolean => {
+    const prototype = Object.getPrototypeOf(target);
+    return prototype === Object.prototype || prototype === null;
+};
+
+/**
+ * Replaces every domain instance reachable through arrays, plain objects,
+ * `Map` and `Set` with its snapshot, until none is left.
+ * `seen` keeps shared references shared and makes cycles terminate.
+ */
+const unwrapSnapshots = (
+    value: unknown,
+    seen: Map<object, unknown>
+): unknown => {
+    if (isDomainInstance(value)) {
+        return unwrapSnapshots(value.snapshot, seen);
+    }
+
+    if (!value || typeof value !== 'object') {
+        return value;
+    }
+
+    if (seen.has(value)) {
+        return seen.get(value);
+    }
+
+    if (Array.isArray(value)) {
+        const result: unknown[] = [];
+        seen.set(value, result);
+        for (const item of value) {
+            result.push(unwrapSnapshots(item, seen));
+        }
+        return result;
+    }
+
+    if (value instanceof Map) {
+        const result = new Map<unknown, unknown>();
+        seen.set(value, result);
+        for (const [key, item] of value) {
+            result.set(key, unwrapSnapshots(item, seen));
+        }
+        return result;
+    }
+
+    if (value instanceof Set) {
+        const result = new Set<unknown>();
+        seen.set(value, result);
+        for (const item of value) {
+            result.add(unwrapSnapshots(item, seen));
+        }
+        return result;
+    }
+
+    if (isPlainObject(value)) {
+        const result: Record<string, unknown> = {};
+        seen.set(value, result);
+        for (const [key, item] of Object.entries(value)) {
+            result[key] = unwrapSnapshots(item, seen);
+        }
+        return result;
+    }
+
+    return value;
+};
+
 type DomainInstance<ModelSchema extends StandardSchemaV1> = {
     readonly snapshot: StandardSchemaV1.InferOutput<ModelSchema>;
+    readonly recursiveSnapshot: RecursiveSnapshot<
+        StandardSchemaV1.InferOutput<ModelSchema>
+    >;
+    readonly metadata: Metadata<StandardSchemaV1.InferOutput<ModelSchema>>;
     of: <Instance>(
         this: Instance,
         update: (
@@ -70,6 +222,20 @@ const createDomainType = <ModelSchema extends StandardSchemaV1>(
             return this[modelSymbol];
         }
 
+        get recursiveSnapshot(): RecursiveSnapshot<
+            StandardSchemaV1.InferOutput<ModelSchema>
+        > {
+            return unwrapSnapshots(this, new Map()) as RecursiveSnapshot<
+                StandardSchemaV1.InferOutput<ModelSchema>
+            >;
+        }
+
+        get metadata(): Metadata<StandardSchemaV1.InferOutput<ModelSchema>> {
+            return (metadataByInstance.get(this) ?? emptyMetadata) as Metadata<
+                StandardSchemaV1.InferOutput<ModelSchema>
+            >;
+        }
+
         static of<Instance>(
             this: new (
                 privateConstructor: typeof constructorToken,
@@ -86,22 +252,43 @@ const createDomainType = <ModelSchema extends StandardSchemaV1>(
                 current: StandardSchemaV1.InferOutput<ModelSchema>
             ) => StandardSchemaV1.InferInput<ModelSchema>
         ): this {
-            const Constructor = this.constructor as typeof DomainType;
-
-            return Constructor.of.call(
-                Constructor,
-                update(this[modelSymbol])
-            ) as this;
+            return this.#update(update, undefined);
         }
 
         with(changes: Partial<StandardSchemaV1.InferInput<ModelSchema>>): this {
-            return this.of(
+            return this.#update(
                 (current) =>
                     ({
                         ...(current as object),
                         ...changes
-                    }) as StandardSchemaV1.InferInput<ModelSchema>
+                    }) as StandardSchemaV1.InferInput<ModelSchema>,
+                Object.keys(changes)
             );
+        }
+
+        #update(
+            update: (
+                current: StandardSchemaV1.InferOutput<ModelSchema>
+            ) => StandardSchemaV1.InferInput<ModelSchema>,
+            touchedKeys: readonly string[] | undefined
+        ): this {
+            const Constructor = this.constructor as typeof DomainType;
+            const next = Constructor.of.call(
+                Constructor,
+                update(this[modelSymbol])
+            ) as this;
+
+            metadataByInstance.set(
+                next,
+                metadataAfterUpdate(
+                    this,
+                    this[modelSymbol],
+                    next[modelSymbol],
+                    touchedKeys
+                )
+            );
+
+            return next;
         }
 
         constructor(

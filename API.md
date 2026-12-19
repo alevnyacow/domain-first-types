@@ -13,6 +13,8 @@ Technical specification of the public API of `@domain-first/types`.
     - [`Class.schema`](#classschema)
     - [`instance.<field>`](#instancefield)
     - [`instance.snapshot`](#instancesnapshot)
+    - [`instance.recursiveSnapshot`](#instancerecursivesnapshot)
+    - [`instance.metadata`](#instancemetadata)
     - [`instance.of()`](#instanceof)
     - [`instance.with()`](#instancewith)
 - [Errors](#errors)
@@ -22,6 +24,8 @@ Technical specification of the public API of `@domain-first/types`.
     - [Common error members](#common-error-members)
 - [Types](#types)
     - [`DeepReadonly<T>`](#deepreadonlyt)
+    - [`RecursiveSnapshot<T>`](#recursivesnapshott)
+    - [`Changes<T>` and `Metadata<T>`](#changest-and-metadatat)
 - [Runtime semantics](#runtime-semantics)
     - [Field extraction](#field-extraction)
 
@@ -53,6 +57,9 @@ Notation used below:
 | `AsyncSchemaInSyncParsingError` | class    | [`AsyncSchemaInSyncParsingError`](#asyncschemainsyncparsingerror) |
 | `DirectConstructionError`       | class    | [`DirectConstructionError`](#directconstructionerror)           |
 | `DeepReadonly`                  | type     | [`DeepReadonly<T>`](#deepreadonlyt)                             |
+| `RecursiveSnapshot`             | type     | [`RecursiveSnapshot<T>`](#recursivesnapshott)                   |
+| `Changes`                       | type     | [`Changes<T>` and `Metadata<T>`](#changest-and-metadatat)       |
+| `Metadata`                      | type     | [`Changes<T>` and `Metadata<T>`](#changest-and-metadatat)       |
 
 Nothing else is part of the public API.
 
@@ -162,6 +169,8 @@ type DomainClass<S extends StandardSchemaV1> = {
 
 type DomainInstance<S> = {
     readonly snapshot: Output<S>;
+    readonly recursiveSnapshot: RecursiveSnapshot<Output<S>>;
+    readonly metadata: Metadata<Output<S>>;
     of<Instance>(
         this: Instance,
         update: (current: Output<S>) => Input<S>
@@ -192,6 +201,8 @@ type DataFields<T> = {
 | [`Class.of()`](#classof)                   | ✅            | ✅               |
 | [`Class.schema`](#classschema)             | ✅            | ✅               |
 | [`instance.snapshot`](#instancesnapshot)   | ✅            | ✅               |
+| [`instance.recursiveSnapshot`](#instancerecursivesnapshot) | ✅ | ✅         |
+| [`instance.metadata`](#instancemetadata)   | ✅            | ✅ (always empty) |
 | [`instance.of()`](#instanceof)             | ✅            | ✅               |
 | [`instance.<field>`](#instancefield)       | ✅            | —                |
 | [`instance.with()`](#instancewith)         | ✅            | — (runtime only) |
@@ -323,7 +334,7 @@ The parsed output, typed as `Output<S>` (not `readonly`).
 - A getter on the prototype, not an own property: it is not enumerable and is not included in `Object.keys`, spread or `JSON.stringify`.
 - Returns the stored parsed value itself, not a copy. For object outputs, mutating it mutates the data `snapshot` and `with()` see later, but not the instance's own field properties.
 - The only way to read value outputs (primitives, arrays), and the only way to reach methods and getters of non-plain object outputs (`Date`, `Map`, class instances).
-- Nested domain instances are returned as-is.
+- Nested domain instances are returned as-is. Use [`recursiveSnapshot`](#instancerecursivesnapshot) to unwrap them.
 
 **Throws**
 
@@ -335,6 +346,107 @@ Nothing.
 Email.of("john@example.com").snapshot; // "john@example.com"
 CreatedAt.of(new Date(0)).snapshot.getTime(); // 0
 money.snapshot; // { amount: 10, currency: "USD" }
+```
+
+### `instance.recursiveSnapshot`
+
+Available for every schema.
+
+**Signature**
+
+```ts
+get recursiveSnapshot(): RecursiveSnapshot<Output<S>>;
+```
+
+**Returns**
+
+The `snapshot`, with every nested domain instance replaced by its own recursive snapshot. See [`RecursiveSnapshot<T>`](#recursivesnapshott).
+
+**Behavior**
+
+1. Takes `this.snapshot`.
+2. Walks it: arrays, plain objects (prototype `Object.prototype` or `null`), `Map` values and `Set` items are rebuilt with each entry unwrapped.
+3. Every domain instance met on the way (of any domain class) is replaced by its `snapshot`, which is walked in turn, until no domain instance is left.
+4. Anything else (primitives, functions, `Date`, other class instances) is returned as-is. Domain instances inside non-plain objects are not reached.
+
+Consequences:
+
+- Containers that hold domain instances are new objects; `snapshot` and the instance are not changed. Values that are returned as-is keep their identity.
+- Shared references stay shared, and cyclic data terminates: each container is converted once.
+- A getter on the prototype, like `snapshot`: computed on every read, not enumerable.
+
+**Throws**
+
+Whatever a nested `snapshot` getter throws (only possible if a subclass overrides it).
+
+**Example**
+
+```ts
+class Tag extends domainType(z.string()) {}
+class Post extends domainType(
+    z.object({ title: z.string(), tags: z.array(z.instanceof(Tag)) }),
+) {}
+
+const post = Post.of({ title: "Hi", tags: [Tag.of("a"), Tag.of("b")] });
+post.snapshot; // { title: "Hi", tags: [Tag, Tag] }
+post.recursiveSnapshot; // { title: "Hi", tags: ["a", "b"] }
+```
+
+### `instance.metadata`
+
+Available for every schema. Tracks which fields updates touched.
+
+**Signature**
+
+```ts
+get metadata(): Metadata<Output<S>>;
+```
+
+**Returns**
+
+```ts
+{
+    changes: {
+        sinceLastUpdate: Changes<Output<S>>; // the update that created this instance
+        sinceCreation: Changes<Output<S>>;   // every update since Class.of()
+    };
+}
+```
+
+Each dictionary maps a touched field to `{ oldValue }`, where `oldValue` is the [`recursiveSnapshot`](#instancerecursivesnapshot) of the field before the update. See [`Changes<T>`](#changest-and-metadatat).
+
+**Behavior**
+
+| Created by                             | `sinceLastUpdate`                                     | `sinceCreation`                                                  |
+| -------------------------------------- | ----------------------------------------------------- | ---------------------------------------------------------------- |
+| [`Class.of()`](#classof)               | `{}`                                                  | `{}`                                                             |
+| [`instance.with(changes)`](#instancewith) | Every key of `changes`                             | The previous `sinceCreation`, plus keys it does not have yet     |
+| [`instance.of(update)`](#instanceof)   | Every field of the previous model and of the new one  | The previous `sinceCreation`, plus keys it does not have yet     |
+
+- **No comparison.** A key is tracked when it is touched, even if the value stays the same. Comparing values is up to the consumer.
+- **`oldValue` in `sinceCreation`** is the first value recorded for the key: its value when the chain started at `Class.of()`. A key, once there, stays there, even if the field gets its original value back.
+- **Missing fields.** A field the previous model did not have (a new key of `of()`, another variant of a union) has `oldValue: undefined`. To tell "not touched" from "was `undefined`", check the key (`"name" in changes`) or the wrapper (`changes.name !== undefined`), not `oldValue`.
+- **Value outputs** have no fields, so both dictionaries are always `{}`.
+- `oldValue` is computed at update time, so later changes to nested mutable data do not affect it.
+- A getter on the prototype, like `snapshot`: not enumerable, not in `JSON.stringify`. The metadata is kept outside the instance and adds no own keys.
+- The returned object, both dictionaries and every `{ oldValue }` are frozen.
+
+**Throws**
+
+Nothing.
+
+**Example**
+
+```ts
+class Counter extends domainType(z.object({ count: z.number(), name: z.string() })) {}
+
+const a = Counter.of({ count: 0, name: "x" });
+const b = a.with({ count: 1 });
+const c = b.with({ count: 2, name: "y" });
+
+c.metadata.changes.sinceLastUpdate; // { count: { oldValue: 1 }, name: { oldValue: "x" } }
+c.metadata.changes.sinceCreation;   // { count: { oldValue: 0 }, name: { oldValue: "x" } }
+a.metadata.changes.sinceCreation;   // {}
 ```
 
 ### `instance.<field>`
@@ -391,7 +503,8 @@ A new instance of the same runtime class as `this` (subclasses included), typed 
 
 1. Calls `update` with the stored output.
 2. Passes the result to `this.constructor.of()`.
-3. The original instance is not changed.
+3. Records [`metadata`](#instancemetadata) for the new instance: every field of the previous and the new model counts as touched.
+4. The original instance is not changed.
 
 Consequences:
 
@@ -440,7 +553,7 @@ A new instance of the same runtime class as `this` (subclasses included), typed 
 **Behavior**
 
 1. Builds `{ ...storedOutput, ...changes }` (shallow merge of own enumerable properties).
-2. Passes the result to [`instance.of()`](#instanceof).
+2. Creates the new instance like [`instance.of()`](#instanceof), but records only the keys of `changes` as touched in [`metadata`](#instancemetadata).
 3. The original instance is not changed.
 
 Consequences:
@@ -566,6 +679,76 @@ type DeepReadonly<T> = T extends (...args: any[]) => any
 
 Type-level only; it has no runtime effect.
 
+### `RecursiveSnapshot<T>`
+
+The type of [`instance.recursiveSnapshot`](#instancerecursivesnapshot).
+
+**Definition**
+
+```ts
+type RecursiveSnapshot<T> = T extends (...args: any[]) => any
+    ? T
+    : T extends { readonly snapshot: infer Snapshot; of: (...args: any[]) => any }
+      ? RecursiveSnapshot<Snapshot>
+      : T extends Date
+        ? T
+        : T extends ReadonlyMap<infer Key, infer Value>
+          ? Map<Key, RecursiveSnapshot<Value>>
+          : T extends ReadonlySet<infer Value>
+            ? Set<RecursiveSnapshot<Value>>
+            : T extends object
+              ? { [K in keyof T]: RecursiveSnapshot<T[K]> }
+              : T;
+```
+
+**Behavior**
+
+| `T`                                 | Result                                         |
+| ----------------------------------- | ---------------------------------------------- |
+| Function                            | `T` unchanged                                  |
+| Domain instance                     | `RecursiveSnapshot` of its `snapshot`          |
+| `Date`                              | `T` unchanged                                  |
+| `Map<K, V>`, `Set<V>`               | Same container, values mapped                  |
+| Other object (incl. arrays, tuples) | Every key mapped, applied recursively          |
+| Primitive                           | `T` unchanged                                  |
+
+Known mismatch: TypeScript cannot tell plain objects from class instances, so the type also maps the members of non-plain objects (class instances), while at runtime those are returned as-is. Domain instances nested inside them keep their type at runtime.
+
+### `Changes<T>` and `Metadata<T>`
+
+The types of [`instance.metadata`](#instancemetadata).
+
+**Definition**
+
+```ts
+type Changes<T> = HasFields<T> extends true
+    ? {
+          readonly [K in KeysOfUnion<T> as ValueAt<T, K> extends (...args: any[]) => any
+              ? never
+              : K]?: { readonly oldValue: RecursiveSnapshot<ValueAt<T, K>> };
+      }
+    : {};
+
+type Metadata<T> = {
+    readonly changes: {
+        readonly sinceLastUpdate: Changes<T>;
+        readonly sinceCreation: Changes<T>;
+    };
+};
+
+// Keys of every union member.
+type KeysOfUnion<T> = T extends unknown ? keyof T : never;
+// T[K] of every union member, `undefined` where K is absent.
+type ValueAt<T, K> = T extends unknown ? (K extends keyof T ? T[K] : undefined) : never;
+```
+
+**Behavior**
+
+- Every key is optional: only touched fields are present.
+- For union outputs (e.g. a discriminated union), keys come from all members, not only the common ones. A key missing from some member also allows `undefined` as `oldValue`.
+- Methods are not keys, as in [`instance.<field>`](#instancefield).
+- Value outputs give `{}`.
+
 ## Runtime semantics
 
 | Topic                    | Behavior                                                                                                                                  |
@@ -578,7 +761,7 @@ Type-level only; it has no runtime effect.
 | Composition              | Nest domain types by validating with the schema library's instance check (`z.instanceof(X)`, `v.instance(X)`, `Joi.object().instance(X)`). |
 | Mixing libraries         | Allowed. Each class uses its own schema.                                                                                                  |
 | Class identity           | Each `domainType` / `recursiveDomainType` call creates a distinct class with its own hidden marker symbol.                                |
-| Reserved names           | A field named `snapshot`, `of` or `with` becomes an own property and shadows the member.                                                  |
+| Reserved names           | A field named `snapshot`, `recursiveSnapshot`, `metadata`, `of` or `with` becomes an own property and shadows the member.                                                  |
 | Subclasses               | `Class.of()`, `instance.of()` and `with()` preserve the runtime class and the static type. Subclasses cannot declare constructors. |
 
 ### Field extraction

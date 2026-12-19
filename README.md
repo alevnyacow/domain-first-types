@@ -63,7 +63,7 @@ Email.of("not-an-email"); // throws TypeParsingError
 
 ### How to read
 
-Fields of object schemas are readonly properties. `snapshot` holds the parsed data of any domain type.
+Fields of object schemas are readonly properties. `snapshot` holds the parsed data of any domain type. `recursiveSnapshot` also replaces every nested domain instance with its data, all the way down.
 
 ```ts
 user.name; // "John"
@@ -71,6 +71,7 @@ user.email.domain; // "example.com"
 
 email.snapshot; // "john@example.com"
 user.snapshot; // { name: "John", email: Email }
+user.recursiveSnapshot; // { name: "John", email: "john@example.com" }
 
 user.name = "Jane"; // TS error, and a TypeError at runtime
 ```
@@ -92,6 +93,18 @@ Counter.of(1).incremented.snapshot; // 2
 // `with` merges changes into object schemas
 user.with({ name: "Jane" }).name; // "Jane"
 user.name; // "John": original is untouched
+```
+
+### How to track changes
+
+`metadata.changes` tells which fields updates touched and what they held before. `sinceLastUpdate` covers the update that created the instance, `sinceCreation` the whole chain since `Class.of()`. Values are not compared: a touched field is tracked even if it did not change.
+
+```ts
+const renamed = user.with({ name: "Jane" }).with({ name: "Ann" });
+
+renamed.metadata.changes.sinceLastUpdate.name?.oldValue; // "Jane"
+renamed.metadata.changes.sinceCreation.name?.oldValue; // "John"
+user.metadata.changes.sinceCreation; // {}
 ```
 
 ### How to add factories

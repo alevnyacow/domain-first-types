@@ -361,3 +361,206 @@ test('discriminated union', () => {
     const fromScratch = copy.of(() => ({ way: 'from-scratch' }));
     expect(fromScratch.way).toBe('from-scratch');
 });
+
+test('recursive snapshot', () => {
+    class Email extends domainType(z.email()) {}
+    class Tag extends domainType(z.string()) {}
+    class Tags extends domainType(z.array(z.instanceof(Tag))) {}
+    class User extends domainType(
+        z.object({
+            email: z.instanceof(Email),
+            tags: z.instanceof(Tags),
+            meta: z.object({ aliases: z.array(z.instanceof(Email)) }),
+            scores: z.map(z.string(), z.instanceof(Tag)),
+            labels: z.set(z.instanceof(Tag)),
+            createdAt: z.date()
+        })
+    ) {}
+
+    const createdAt = new Date(0);
+    const user = User.of({
+        email: Email.of('john@example.com'),
+        tags: Tags.of([Tag.of('a'), Tag.of('b')]),
+        meta: { aliases: [Email.of('j@example.com')] },
+        scores: new Map([['x', Tag.of('c')]]),
+        labels: new Set([Tag.of('d')]),
+        createdAt
+    });
+
+    const snapshot = user.recursiveSnapshot;
+    expect(snapshot).toEqual({
+        email: 'john@example.com',
+        tags: ['a', 'b'],
+        meta: { aliases: ['j@example.com'] },
+        scores: new Map([['x', 'c']]),
+        labels: new Set(['d']),
+        createdAt
+    });
+    const labels: Set<string> = snapshot.labels;
+    expect(labels.has('d')).toBe(true);
+    expect(snapshot.createdAt).toBe(createdAt);
+
+    const email: string = snapshot.email;
+    const tags: string[] = snapshot.tags;
+    const alias: string | undefined = snapshot.meta.aliases[0];
+    const score: string | undefined = snapshot.scores.get('x');
+    expect([email, tags, alias, score]).toEqual([
+        'john@example.com',
+        ['a', 'b'],
+        'j@example.com',
+        'c'
+    ]);
+
+    expect(user.snapshot.email).toBeInstanceOf(Email);
+    expect(Tag.of('a').recursiveSnapshot).toBe('a');
+});
+
+test('recursive snapshot of a recursive type', () => {
+    class Node extends recursiveDomainType((isNode) =>
+        z.object({
+            id: z.string(),
+            next: z.custom<Node>(isNode).optional()
+        })
+    ) {}
+
+    const list = Node.of({ id: '1', next: Node.of({ id: '2' }) });
+    expect(list.recursiveSnapshot).toEqual({ id: '1', next: { id: '2' } });
+    expect(list.recursiveSnapshot.next?.id).toBe('2');
+});
+
+test('recursive snapshot handles cycles in nested data', () => {
+    class Graph extends domainType(z.object({ data: z.any() })) {}
+
+    const data: Record<string, unknown> = {};
+    data.self = data;
+    const snapshot = Graph.of({ data }).recursiveSnapshot;
+    expect(snapshot.data.self).toBe(snapshot.data);
+    expect(snapshot.data).not.toBe(data);
+});
+
+test('metadata changes', () => {
+    class Tag extends domainType(z.string()) {}
+    class Counter extends domainType(
+        z.object({
+            count: z.number(),
+            name: z.string(),
+            tag: z.instanceof(Tag).optional()
+        })
+    ) {}
+
+    const a = Counter.of({ count: 0, name: 'x', tag: Tag.of('t') });
+    expect(a.metadata.changes.sinceLastUpdate).toEqual({});
+    expect(a.metadata.changes.sinceCreation).toEqual({});
+
+    const b = a.with({ count: 1 });
+    expect(b.metadata.changes.sinceLastUpdate).toEqual({
+        count: { oldValue: 0 }
+    });
+    expect(b.metadata.changes.sinceCreation).toEqual({
+        count: { oldValue: 0 }
+    });
+
+    const c = b.with({ count: 2, name: 'y', tag: undefined });
+    expect(c.metadata.changes.sinceLastUpdate).toEqual({
+        count: { oldValue: 1 },
+        name: { oldValue: 'x' },
+        tag: { oldValue: 't' }
+    });
+    expect(c.metadata.changes.sinceCreation).toEqual({
+        count: { oldValue: 0 },
+        name: { oldValue: 'x' },
+        tag: { oldValue: 't' }
+    });
+
+    const oldCount: number | undefined =
+        c.metadata.changes.sinceCreation.count?.oldValue;
+    const oldTag: string | undefined =
+        c.metadata.changes.sinceLastUpdate.tag?.oldValue;
+    expect([oldCount, oldTag]).toEqual([0, 't']);
+
+    // no comparison: passed keys are tracked even when the value is the same
+    const d = c.with({ name: 'y' });
+    expect(d.metadata.changes.sinceLastUpdate).toEqual({
+        name: { oldValue: 'y' }
+    });
+    expect(d.metadata.changes.sinceCreation).toEqual(
+        c.metadata.changes.sinceCreation
+    );
+
+    // instance.of tracks every field of both models
+    const e = d.of(({ count }) => ({ count: count + 1, name: 'z' }));
+    expect(e.metadata.changes.sinceLastUpdate).toEqual({
+        count: { oldValue: 2 },
+        name: { oldValue: 'y' },
+        tag: { oldValue: undefined }
+    });
+    expect('tag' in e.metadata.changes.sinceLastUpdate).toBe(true);
+
+    // the original instance is not changed, and Class.of starts over
+    expect(a.metadata.changes.sinceCreation).toEqual({});
+    expect(Counter.of(e.snapshot).metadata.changes.sinceCreation).toEqual({});
+});
+
+test('metadata is hidden and frozen', () => {
+    class User extends domainType(z.object({ name: z.string() })) {}
+
+    const user = User.of({ name: 'John' }).with({ name: 'Jane' });
+    expect(Object.keys(user)).toEqual(['name']);
+    expect(JSON.stringify(user)).toBe('{"name":"Jane"}');
+    expect(Reflect.ownKeys(user)).toHaveLength(3);
+    expect(Object.isFrozen(user.metadata)).toBe(true);
+    expect(Object.isFrozen(user.metadata.changes)).toBe(true);
+    expect(Object.isFrozen(user.metadata.changes.sinceLastUpdate)).toBe(true);
+    expect(Object.isFrozen(user.metadata.changes.sinceCreation)).toBe(true);
+    expect(Object.isFrozen(user.metadata.changes.sinceLastUpdate.name)).toBe(
+        true
+    );
+});
+
+test('metadata of value outputs and unions', () => {
+    class Age extends domainType(z.number()) {}
+    const age = Age.of(1).of((x) => x + 1);
+    expect(age.metadata.changes.sinceLastUpdate).toEqual({});
+    expect(age.metadata.changes.sinceCreation).toEqual({});
+
+    class PostCreationWay extends domainType(
+        z.discriminatedUnion('way', [
+            z.object({ way: z.literal('from-scratch') }),
+            z.object({ way: z.literal('copy'), sourceId: z.string() })
+        ])
+    ) {}
+
+    const copy = PostCreationWay.of({ way: 'copy', sourceId: '42' });
+    const fromScratch = copy.of(() => ({ way: 'from-scratch' }));
+    const oldSourceId: string | undefined =
+        fromScratch.metadata.changes.sinceLastUpdate.sourceId?.oldValue;
+    expect(oldSourceId).toBe('42');
+    expect(fromScratch.metadata.changes.sinceLastUpdate).toEqual({
+        way: { oldValue: 'copy' },
+        sourceId: { oldValue: '42' }
+    });
+
+    const backToCopy = fromScratch.of(() => ({ way: 'copy', sourceId: '7' }));
+    expect(backToCopy.metadata.changes.sinceLastUpdate).toEqual({
+        way: { oldValue: 'from-scratch' },
+        sourceId: { oldValue: undefined }
+    });
+    expect(backToCopy.metadata.changes.sinceCreation).toEqual({
+        way: { oldValue: 'copy' },
+        sourceId: { oldValue: '42' }
+    });
+});
+
+test('metadata when the output switches between value and object', () => {
+    class Amount extends domainType(
+        z.union([z.number(), z.object({ value: z.number() })])
+    ) {}
+
+    const asObject = Amount.of(1).of((x) => ({ value: Number(x) }));
+    expect(asObject.metadata.changes.sinceLastUpdate).toEqual({
+        value: { oldValue: undefined }
+    });
+
+    const asNumber = asObject.of(() => 2);
+    expect(asNumber.metadata.changes.sinceLastUpdate).toEqual({});
+});
