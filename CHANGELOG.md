@@ -1,3 +1,10 @@
+# [6.1.0](https://github.com/alevnyacow/domain-first-types/compare/v6.0.1...v6.1.0) (2026-12-19)
+
+
+### Features
+
+* recursiveSnapshot and metadata.changes ([24778e3](https://github.com/alevnyacow/domain-first-types/commit/24778e3b993a62642ca2dc0b8d6734361af28ce1))
+
 ## [6.0.1](https://github.com/alevnyacow/domain-first-types/compare/v6.0.0...v6.0.1) (2026-11-02)
 
 
