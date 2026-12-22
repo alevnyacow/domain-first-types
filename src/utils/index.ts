@@ -1,2 +1,2 @@
-export * from './parse-sync';
-export * from './types';
+export * from './parse-sync.js';
+export * from './types.js';

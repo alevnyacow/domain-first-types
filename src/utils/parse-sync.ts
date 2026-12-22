@@ -2,7 +2,7 @@ import type { StandardSchemaV1 } from '@standard-schema/spec';
 import {
     AsyncSchemaInSyncParsingError,
     TypeParsingError
-} from '../errors';
+} from '../errors/index.js';
 
 export function parseSync<S extends StandardSchemaV1>(
     schema: S,

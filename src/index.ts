@@ -1,8 +1,8 @@
-export * from './domain-type';
-export * from './errors';
+export * from './domain-type.js';
+export * from './errors/index.js';
 export type {
     Changes,
     DeepReadonly,
     Metadata,
     RecursiveSnapshot
-} from './utils';
+} from './utils/index.js';

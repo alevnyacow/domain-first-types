@@ -1,8 +1,8 @@
 import { expect, test } from '@rstest/core';
 import * as v from 'valibot';
 import z from 'zod';
-import { AsyncSchemaInSyncParsingError } from '../errors';
-import { parseSync } from './parse-sync';
+import { AsyncSchemaInSyncParsingError } from '../errors/index.js';
+import { parseSync } from './parse-sync.js';
 
 test('async schema', () => {
     const asyncSchema = z.string().refine(async (_x) => {

@@ -62,7 +62,7 @@
         "zod": "^4.4.3"
     },
     "dependencies": {
-        "@domain-first/errors": "^3.0.0",
+        "@domain-first/errors": "^4.3.0",
         "@standard-schema/spec": "^1.1.0"
     }
 }

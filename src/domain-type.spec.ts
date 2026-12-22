@@ -2,8 +2,8 @@ import { expect, test } from '@rstest/core';
 import Joi from 'joi';
 import * as v from 'valibot';
 import z from 'zod';
-import { domainType, recursiveDomainType } from './domain-type';
-import { DirectConstructionError, TypeParsingError } from './errors';
+import { domainType, recursiveDomainType } from './domain-type.js';
+import { DirectConstructionError, TypeParsingError } from './errors/index.js';
 
 test('zod', () => {
     class ZodNonEmptyString extends domainType(z.string().nonempty()) {}

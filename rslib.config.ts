@@ -12,7 +12,9 @@ export default defineConfig({
       syntax: ['node 22'],
     },
   ],
-
+  source: {
+    tsconfigPath: './tsconfig.build.json'
+  },
   output: {
       minify: true,
       sourceMap: true

@@ -1,5 +1,5 @@
 import type { StandardSchemaV1 } from '@standard-schema/spec';
-import { DirectConstructionError } from './errors';
+import { DirectConstructionError } from './errors/index.js';
 import {
     type DataFields,
     type DeepReadonly,
@@ -7,7 +7,7 @@ import {
     type Metadata,
     parseSync,
     type RecursiveSnapshot
-} from './utils';
+} from './utils/index.js';
 
 const modelSymbol: unique symbol = Symbol('model');
 

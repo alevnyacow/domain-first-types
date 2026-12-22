@@ -634,22 +634,21 @@ Thrown when a domain class constructor is called directly (without the private t
 
 ### Common error members
 
-All error classes extend `Error` and share the members provided by `@domain-first/errors`:
+All error classes extend `Error` and share the members provided by `@domain-first/errors` (4.3 and later; they are created with its `error()`):
 
 | Member                                     | Kind            | Description                                                                 |
 | ------------------------------------------ | --------------- | --------------------------------------------------------------------------- |
-| `new (details, options?: ErrorOptions)`    | constructor     | `options.cause` is forwarded to `Error`.                                    |
-| `code`                                     | `string`        | Namespaced error code (see tables above).                                   |
+| `new (details?, options?: ErrorOptions)`   | constructor     | `options.cause` is forwarded to `Error`. `details` may be omitted only for `AsyncSchemaInSyncParsingError`. |
+| `code`                                     | literal `string` | Namespaced error code (see tables above), typed as its literal, so a union of these errors narrows by `switch (error.code)`. |
+| `Class.code`                               | static          | The same code, on the class.                                                |
 | `name`                                     | `string`        | Same as `code`.                                                             |
 | `message`                                  | `string`        | `JSON.stringify(formattedDetails)`.                                         |
 | `details`                                  | `Details`       | Typed payload (see tables above).                                           |
 | `metadata`                                 | `{}`            | Always an empty object for these errors.                                    |
 | `formattedDetails`                         | getter          | `details` flattened into a `Record<string, string \| number \| boolean>` with dot-separated keys. |
-| `serialized`                               | getter          | `{ code, metadata }`.                                                       |
-| `serializedWithNativeData`                 | getter          | `{ code, metadata, name, message }`.                                        |
-| `serializedFull`                           | getter          | `{ code, metadata, name, message, details }`.                               |
-| `Class.is(target: unknown)`                | static, guard   | `true` if `target` was created by this exact error class (in this realm).   |
-| `Class.matches(target: unknown)`           | static          | `true` if `target` has the same `code` and `metadata`. Works for deserialized errors. |
+| `serialized`                               | getter          | `{ code, name, message, details: formattedDetails, metadata }`.             |
+| `Class.is(target: unknown)`                | static, guard   | `true` if `target` was created by this exact error class (in this copy of the package). |
+| `Class.matchesCode(target: unknown)`       | static          | The class's `metadata` (`{}`, truthy) if `target` is its code or has it as `code`, otherwise `undefined`. Works for deserialized errors. |
 
 `instanceof` also works within one copy of the package.
 
