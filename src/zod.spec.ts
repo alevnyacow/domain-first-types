@@ -244,3 +244,48 @@ describe('recursiveSnapshotSchema', () => {
         );
     });
 });
+
+test('object root supports omit, pick, partial and extend with exact inferred types', () => {
+    type EventOutput = RecursiveSnapshot<z.output<typeof eventSchema>>;
+    const event = buildEvent();
+    const snapshot = event.recursiveSnapshot;
+    const converted = recursiveSnapshotSchema(Event.schema);
+
+    const fullOutput: EventOutput = converted.parse(snapshot);
+    const snapshotAsOutput: z.output<typeof converted> = snapshot;
+    void fullOutput;
+    void snapshotAsOutput;
+
+    const omitted = converted.omit({ tags: true, note: true });
+    const omittedExpected: Omit<EventOutput, 'tags' | 'note'> =
+        omitted.parse(snapshot);
+    const omittedBack: z.output<typeof omitted> = omittedExpected;
+    void omittedBack;
+
+    // @ts-expect-error omit mask rejects keys that do not exist on the object
+    void converted.omit({ nonExistent: true });
+
+    const picked = converted.pick({ title: true, id: true });
+    const pickedExpected: { title: string; id: string } =
+        picked.parse(snapshot);
+    const pickedBack: z.output<typeof picked> = { id: 'u1', title: 'Hi' };
+    void pickedBack;
+    expect(pickedExpected.id).toBe('user-1');
+
+    const partial = converted.partial();
+    const partialFromEmpty: Partial<EventOutput> = {};
+    const partialOut: z.output<typeof partial> = partialFromEmpty;
+    void partialOut;
+
+    const extended = converted.extend({ authorAlias: z.string() });
+    const parsedExtended = extended.parse({
+        ...snapshot,
+        authorAlias: 'author'
+    });
+    expect(parsedExtended.title).toBe('Standup');
+    expect(parsedExtended.authorAlias).toBe('author');
+
+    const arrayResult = recursiveSnapshotSchema(z.array(Event.schema));
+    const elementOutput: EventOutput = arrayResult.element.parse(snapshot);
+    expect(elementOutput.id).toBe('user-1');
+});

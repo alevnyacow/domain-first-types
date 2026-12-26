@@ -3,6 +3,27 @@ import type { RecursiveSnapshot } from './utils/types.js';
 
 type AnyZodSchema = z.ZodType;
 
+type InnerZodSchema<T> = T extends z.ZodType ? T : never;
+
+type RecursiveSnapshotZodSchema<S extends z.ZodType> =
+    S extends z.ZodObject<infer Shape>
+        ? z.ZodObject<{
+              [K in keyof Shape]: RecursiveSnapshotZodSchema<
+                  InnerZodSchema<Shape[K]>
+              >;
+          }>
+        : S extends z.ZodArray<infer Element>
+          ? z.ZodArray<RecursiveSnapshotZodSchema<InnerZodSchema<Element>>>
+          : S extends z.ZodOptional<infer Inner>
+            ? z.ZodOptional<RecursiveSnapshotZodSchema<InnerZodSchema<Inner>>>
+            : S extends z.ZodNullable<infer Inner>
+              ? z.ZodNullable<RecursiveSnapshotZodSchema<InnerZodSchema<Inner>>>
+              : S extends z.ZodDefault<infer Inner>
+                ? z.ZodDefault<
+                      RecursiveSnapshotZodSchema<InnerZodSchema<Inner>>
+                  >
+                : z.ZodType<RecursiveSnapshot<z.output<S>>>;
+
 type SchemaDef = {
     type: string;
     shape: Record<string, AnyZodSchema>;
@@ -160,8 +181,6 @@ const buildSchema = (
  */
 export function recursiveSnapshotSchema<S extends z.ZodType>(
     schema: S
-): z.ZodType<RecursiveSnapshot<z.output<S>>> {
-    return buildSchema(schema, new Map()) as z.ZodType<
-        RecursiveSnapshot<z.output<S>>
-    >;
+): RecursiveSnapshotZodSchema<S> {
+    return buildSchema(schema, new Map()) as RecursiveSnapshotZodSchema<S>;
 }

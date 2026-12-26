@@ -176,8 +176,19 @@ Builds a Zod schema for `recursiveSnapshot` of domain instances from a Zod schem
 ```ts
 function recursiveSnapshotSchema<S extends z.ZodType>(
     schema: S,
-): z.ZodType<RecursiveSnapshot<z.output<S>>>;
+): RecursiveSnapshotZodSchema<S>;
 ```
+
+where the internal (not exported) `RecursiveSnapshotZodSchema<S>` maps input schema shapes to the Zod schema type actually built:
+
+| Input shape `S`                | Return type `RecursiveSnapshotZodSchema<S>`                                  |
+| ------------------------------ | ---------------------------------------------------------------------------- |
+| `z.ZodObject<Shape>`           | `z.ZodObject` whose fields are recursively `RecursiveSnapshotZodSchema`      |
+| `z.ZodArray<Element>`          | `z.ZodArray` with `element` of `RecursiveSnapshotZodSchema`                  |
+| `z.ZodOptional<Inner>`         | `z.ZodOptional` of the converted inner schema                                |
+| `z.ZodNullable<Inner>`         | `z.ZodNullable` of the converted inner schema                                |
+| `z.ZodDefault<Inner>`          | `z.ZodDefault` of the converted inner schema                                 |
+| Anything else                  | `z.ZodType<RecursiveSnapshot<z.output<S>>>`                                  |
 
 **Parameters**
 
@@ -187,7 +198,9 @@ function recursiveSnapshotSchema<S extends z.ZodType>(
 
 **Returns**
 
-`z.ZodType<RecursiveSnapshot<z.output<S>>>`: a pure Zod schema without transforms. Its parsed output type matches `instance.recursiveSnapshot` of instances of `schema`, so `schemaOfSnapshots.parse(value.recursiveSnapshot)` yields plain JSON-serializable data. Because no transforms or `z.instanceof` remain in the rebuilt schema, `z.toJSONSchema()` produces a concrete JSON Schema (objects, arrays, `oneOf` variants) instead of `{}` for class instances.
+A pure Zod schema without transforms, typed as `RecursiveSnapshotZodSchema<S>` (always assignable to `z.ZodType<RecursiveSnapshot<z.output<S>>>`). Its parsed output type matches `instance.recursiveSnapshot` of instances of `schema`, so `schemaOfSnapshots.parse(value.recursiveSnapshot)` yields plain JSON-serializable data. Because no transforms or `z.instanceof` remain in the rebuilt schema, `z.toJSONSchema()` produces a concrete JSON Schema (objects, arrays, `oneOf` variants) instead of `{}` for class instances.
+
+For object roots the result is typed as `z.ZodObject`, so `.omit()`, `.pick()`, `.partial()`, `.extend()` (with plain Zod schemas), `.strict()` etc. are available directly on it with exact key and output types. Alternatively `.omit()` / `.pick()` can be called on the source object schema **before** passing it in — then domain references added via `.extend()` are still converted as well. Do not `.extend()` the result **after** conversion with `z.instanceof(DomainClass)`: fields added after conversion are not converted and expect instances.
 
 **Schema conversion**
 
@@ -241,6 +254,10 @@ postSnapshotSchema.parse([post.recursiveSnapshot]);
 // [{ title: "Hi", tags: ["a", "b"] }]
 
 z.toJSONSchema(postSnapshotSchema); // JSON Schema with object `items` and string `tags`, no `{}` stubs
+
+// Object roots also work with ZodObject methods after conversion:
+const titleOnly = recursiveSnapshotSchema(Post.schema).pick({ title: true });
+titleOnly.parse(post.recursiveSnapshot); // { title: "Hi" }, inferred as { title: string }
 ```
 
 ## Domain class

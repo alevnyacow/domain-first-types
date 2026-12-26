@@ -95,7 +95,7 @@ const postSnapshotSchema = recursiveSnapshotSchema(Post.schema);
 postSnapshotSchema.parse(post.recursiveSnapshot); // { title: "Hi", tags: ["a"] }
 ```
 
-Leaf constraints and `.describe()` descriptions are kept; object and union `.refine()` checks are dropped because they may expect domain instances rather than plain snapshot data.
+Leaf constraints and `.describe()` descriptions are kept; object and union `.refine()` checks are dropped because they may expect domain instances rather than plain snapshot data. Object roots stay typed as `z.ZodObject`, so `.omit()`, `.pick()` and `.partial()` chain on the result too (or call them on the source schema before converting).
 
 ### How to update
 
