@@ -1,3 +1,10 @@
+# [6.3.0](https://github.com/alevnyacow/domain-first-types/compare/v6.2.0...v6.3.0) (2026-12-26)
+
+
+### Features
+
+* **zod:** preserve Zod schema shape types in recursiveSnapshotSchema ([a21ca2a](https://github.com/alevnyacow/domain-first-types/commit/a21ca2ae1b694d3403e5c48fa77f5bd04da8ff90))
+
 # [6.2.0](https://github.com/alevnyacow/domain-first-types/compare/v6.1.1...v6.2.0) (2026-12-26)
 
 
