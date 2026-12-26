@@ -1,3 +1,10 @@
+## [6.1.1](https://github.com/alevnyacow/domain-first-types/compare/v6.1.0...v6.1.1) (2026-12-22)
+
+
+### Bug Fixes
+
+* resolve types under node16/nodenext and use @domain-first/errors 4.3 ([717306b](https://github.com/alevnyacow/domain-first-types/commit/717306bca9edc7680988fcd43b510fd6bb7904d6))
+
 # [6.1.0](https://github.com/alevnyacow/domain-first-types/compare/v6.0.1...v6.1.0) (2026-12-19)
 
 
