@@ -1,3 +1,10 @@
+# [6.2.0](https://github.com/alevnyacow/domain-first-types/compare/v6.1.1...v6.2.0) (2026-12-26)
+
+
+### Features
+
+* add optional `/zod` entry point with recursiveSnapshotSchema ([7ec8c24](https://github.com/alevnyacow/domain-first-types/commit/7ec8c245a85dadb9c0aa9f84b7698f737e3b2147))
+
 ## [6.1.1](https://github.com/alevnyacow/domain-first-types/compare/v6.1.0...v6.1.1) (2026-12-22)
 
 
