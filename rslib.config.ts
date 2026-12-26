@@ -13,6 +13,10 @@ export default defineConfig({
     },
   ],
   source: {
+    entry: {
+      index: './src/index.ts',
+      zod: './src/zod.ts'
+    },
     tsconfigPath: './tsconfig.build.json'
   },
   output: {

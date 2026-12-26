@@ -7,6 +7,8 @@ Technical specification of the public API of `@domain-first/types`.
 - [Functions](#functions)
     - [`domainType`](#domaintype)
     - [`recursiveDomainType`](#recursivedomaintype)
+- [Subpath `/zod`](#subpath-zod)
+    - [`recursiveSnapshotSchema`](#recursivesnapshotschema)
 - [Domain class](#domain-class)
     - [`Class.of()`](#classof)
     - [Constructor](#constructor)
@@ -35,19 +37,22 @@ Notation used below:
 - `Input<S>` is `StandardSchemaV1.InferInput<S>`, the type the schema accepts.
 - `Output<S>` is `StandardSchemaV1.InferOutput<S>`, the type the schema produces.
 - An **object output** is an `Output<S>` that extends `object` and is not an array. Any other output (string, number, `null`, arrays, …) is a **value output**.
+- In [Subpath `/zod`](#subpath-zod), `z` is the Zod v4 namespace imported from `zod`, and `z.output<S>` / `z.input<S>` are Zod's input/output type helpers.
 
 ## Package
 
-| Property     | Value                                                        |
-| ------------ | ------------------------------------------------------------ |
-| Name         | `@domain-first/types`                                        |
-| Entry point  | `.` (single entry, no subpath exports)                       |
-| Formats      | ESM (`dist/index.js`), CommonJS (`dist/index.cjs`)           |
-| Types        | `dist/index.d.ts`                                            |
-| Dependencies | `@standard-schema/spec`, `@domain-first/errors`              |
-| Schema libs  | Any Standard Schema v1 implementation (Zod, Valibot, ArkType, Joi, …). None are bundled. |
+| Property     | Value                                                                                                        |
+| ------------ | ------------------------------------------------------------------------------------------------------------ |
+| Name         | `@domain-first/types`                                                                                        |
+| Entry points | `.` (`@domain-first/types`) and `./zod` (`@domain-first/types/zod`, Zod-specific helper)                      |
+| Formats      | ESM (`dist/index.js`, `dist/zod.js`), CommonJS (`dist/index.cjs`, `dist/zod.cjs`)                             |
+| Types        | `dist/index.d.ts`, `dist/zod.d.ts`                                                                            |
+| Dependencies | `@standard-schema/spec`, `@domain-first/errors` (loaded by the root entry only)                               |
+| Schema libs  | Root `.`: any Standard Schema v1 implementation (Zod, Valibot, ArkType, Joi, …). None are bundled. Subpath `./zod`: Zod 4 (`zod` is an optional peer dependency, `^4.0.0`; it is not auto-installed and is needed only when importing `@domain-first/types/zod`). |
 
 ## Exports overview
+
+Root entry `.` (`@domain-first/types`):
 
 | Export                          | Kind     | Section                                                         |
 | ------------------------------- | -------- | --------------------------------------------------------------- |
@@ -61,7 +66,13 @@ Notation used below:
 | `Changes`                       | type     | [`Changes<T>` and `Metadata<T>`](#changest-and-metadatat)       |
 | `Metadata`                      | type     | [`Changes<T>` and `Metadata<T>`](#changest-and-metadatat)       |
 
-Nothing else is part of the public API.
+Subpath `./zod` (`@domain-first/types/zod`):
+
+| Export                        | Kind     | Section                                             |
+| ----------------------------- | -------- | --------------------------------------------------- |
+| `recursiveSnapshotSchema`     | function | [`recursiveSnapshotSchema`](#recursivesnapshotschema) |
+
+Nothing else is part of the public API of either entry point. Importing the root entry never loads `zod`.
 
 ## Functions
 
@@ -150,6 +161,86 @@ class Category extends recursiveDomainType((isCategory) =>
         parent: z.custom<Category>(isCategory).optional(),
     }),
 ) {}
+```
+
+## Subpath `/zod`
+
+Import from `@domain-first/types/zod` (never from the root entry). This subpath is the only part of the package that imports `zod`: `zod` (`^4.0.0`, Zod v4) is declared as an optional peer dependency and is not bundled or auto-installed. Applications that never import `@domain-first/types/zod` work without `zod` installed.
+
+### `recursiveSnapshotSchema`
+
+Builds a Zod schema for `recursiveSnapshot` of domain instances from a Zod schema that contains them (e.g. `Event.schema` or `z.instanceof(Event)`).
+
+**Signature**
+
+```ts
+function recursiveSnapshotSchema<S extends z.ZodType>(
+    schema: S,
+): z.ZodType<RecursiveSnapshot<z.output<S>>>;
+```
+
+**Parameters**
+
+| Name     | Type         | Description                                                       |
+| -------- | ------------ | ----------------------------------------------------------------- |
+| `schema` | `S` (`z.ZodType`) | Zod v4 schema using `z.instanceof(DomainClass)` for nested domain types. |
+
+**Returns**
+
+`z.ZodType<RecursiveSnapshot<z.output<S>>>`: a pure Zod schema without transforms. Its parsed output type matches `instance.recursiveSnapshot` of instances of `schema`, so `schemaOfSnapshots.parse(value.recursiveSnapshot)` yields plain JSON-serializable data. Because no transforms or `z.instanceof` remain in the rebuilt schema, `z.toJSONSchema()` produces a concrete JSON Schema (objects, arrays, `oneOf` variants) instead of `{}` for class instances.
+
+**Schema conversion**
+
+The input schema is walked recursively. `z.instanceof(Class)` where `Class` has a Zod static `.schema` (any `domainType` subclass) is replaced by the converted `Class.schema`, so a string-backed domain type like `UserId` becomes `z.string()` and an object-backed one becomes a plain object schema.
+
+| Input schema part                                                       | Result in the built schema                                                      |
+| ----------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| `z.instanceof(Class)` with Zod `Class.schema`                            | Converted `Class.schema`                                                        |
+| `z.object(...)`                                                          | New `z.object` with converted fields (unknown keys stripped)                    |
+| `z.array(...)`                                                           | `z.array` of converted element                                                  |
+| `z.tuple(...)` (with or without `.rest(...)`)                            | `z.tuple` with converted items and rest                                         |
+| `z.discriminatedUnion(...)` / `z.union(...)`                              | Same kind of union of converted options (discriminator key kept)                |
+| `z.map(key, value)` / `z.record(key, value)`                              | Same wrapper with key schema unchanged and value schema converted               |
+| `z.set(value)`                                                           | `z.set` of converted item                                                       |
+| `.optional()`, `.nullable()`, `.default(value)`                          | Same wrapper around the converted inner schema (default value kept)             |
+| Leaf: `string`, `number`, `boolean`, `bigint`, `date`, `enum`, `literal`, `null`, `undefined`, `unknown`, `any`, `never`, `void` | Returned as the exact same schema object (all field constraints and formats kept) |
+
+**Behavior**
+
+- Built synchronously at call time and memoized per call: the same schema object met twice (e.g. two fields referencing the same variable) is converted once and reused in the result.
+- `.describe()` metadata of rebuilt container and wrapper schemas is kept via `.meta(...)`.
+- **Object and union `.refine()` checks are intentionally dropped.** They may expect domain instances (e.g. reading `.timestamp` on a `Date` value object), whereas snapshot values are plain data. Leaf constraints such as `.nonempty()` or `.min()` live on leaf schemas and are kept. Use the result to validate already produced snapshots or to describe responses, not to re-check domain invariants on untrusted input.
+- Map keys and record keys are not converted, matching `RecursiveSnapshot` and `instance.recursiveSnapshot`.
+
+**Throws**
+
+Throws a plain `Error` synchronously while building the schema (not during `.parse`):
+
+| Input inside `schema`                                                                                     | Error message                                                                                         |
+| --------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `z.custom(...)` without a class, or `z.instanceof(Class)` where `Class` has no static `.schema` or it is not a Zod schema | `recursiveSnapshotSchema supports z.instanceof() only for domainType classes`                          |
+| Any other unlisted Zod type, including `pipe` (`z.transform`, `.pipe`) and `lazy` (`z.lazy`)                | `recursiveSnapshotSchema does not support zod schema type "<type>"`                                    |
+
+Parsing a value that does not match the built schema fails in standard Zod fashion (`safeParse` returns issues, `parse` throws a Zod error). Self-referencing models built with `recursiveDomainType` and `z.custom(guard)` are not supported because `z.custom` carries no class to inspect.
+
+**Example**
+
+```ts
+import { recursiveSnapshotSchema } from "@domain-first/types/zod";
+import { z } from "zod";
+
+class UserId extends domainType(z.string().nonempty()) {}
+class Post extends domainType(
+    z.object({ title: z.string(), tags: z.array(z.instanceof(UserId)) }),
+) {}
+
+const post = Post.of({ title: "Hi", tags: [UserId.of("a"), UserId.of("b")] });
+const postSnapshotSchema = recursiveSnapshotSchema(z.array(Post.schema));
+
+postSnapshotSchema.parse([post.recursiveSnapshot]);
+// [{ title: "Hi", tags: ["a", "b"] }]
+
+z.toJSONSchema(postSnapshotSchema); // JSON Schema with object `items` and string `tags`, no `{}` stubs
 ```
 
 ## Domain class
@@ -391,6 +482,8 @@ const post = Post.of({ title: "Hi", tags: [Tag.of("a"), Tag.of("b")] });
 post.snapshot; // { title: "Hi", tags: [Tag, Tag] }
 post.recursiveSnapshot; // { title: "Hi", tags: ["a", "b"] }
 ```
+
+With Zod, [`recursiveSnapshotSchema`](#recursivesnapshotschema) from `@domain-first/types/zod` builds a Zod schema that validates this plain snapshot and has a concrete shape for JSON Schema / OpenAPI generation.
 
 ### `instance.metadata`
 

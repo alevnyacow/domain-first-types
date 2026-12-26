@@ -76,6 +76,27 @@ user.recursiveSnapshot; // { name: "John", email: "john@example.com" }
 user.name = "Jane"; // TS error, and a TypeError at runtime
 ```
 
+### How to get a Zod schema for `recursiveSnapshot`
+
+If you use Zod, the optional subpath `@domain-first/types/zod` builds a Zod schema matching `recursiveSnapshot` — with plain strings and objects instead of `z.instanceof` — so snapshots validate cleanly and get a concrete JSON Schema for OpenAPI. `zod` (`^4.0.0`) is an optional peer dependency: it is needed only for this subpath, never auto-installed, and never loaded by the root `@domain-first/types` import.
+
+```ts
+import { recursiveSnapshotSchema } from "@domain-first/types/zod";
+import { z } from "zod";
+
+class Tag extends domainType(z.string().nonempty()) {}
+class Post extends domainType(
+    z.object({ title: z.string(), tags: z.array(z.instanceof(Tag)) }),
+) {}
+
+const post = Post.of({ title: "Hi", tags: [Tag.of("a")] });
+const postSnapshotSchema = recursiveSnapshotSchema(Post.schema);
+
+postSnapshotSchema.parse(post.recursiveSnapshot); // { title: "Hi", tags: ["a"] }
+```
+
+Leaf constraints and `.describe()` descriptions are kept; object and union `.refine()` checks are dropped because they may expect domain instances rather than plain snapshot data.
+
 ### How to update
 
 Instances are immutable: updates return a new validated instance of the same class.

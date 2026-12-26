@@ -27,6 +27,11 @@
             "types": "./dist/index.d.ts",
             "import": "./dist/index.js",
             "require": "./dist/index.cjs"
+        },
+        "./zod": {
+            "types": "./dist/zod.d.ts",
+            "import": "./dist/zod.js",
+            "require": "./dist/zod.cjs"
         }
     },
     "main": "./dist/index.cjs",
@@ -64,5 +69,13 @@
     "dependencies": {
         "@domain-first/errors": "^4.3.0",
         "@standard-schema/spec": "^1.1.0"
+    },
+    "peerDependencies": {
+        "zod": "^4.0.0"
+    },
+    "peerDependenciesMeta": {
+        "zod": {
+            "optional": true
+        }
     }
 }
